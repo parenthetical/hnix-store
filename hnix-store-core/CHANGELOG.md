@@ -3,6 +3,7 @@
 * Additions:
    * `storePathNameMaxLength` and `sanitizeStorePathName` in `System.Nix.StorePath`.
      `sanitizeStorePathName` makes a valid name from any text, with a maximum length.
+   * `parsePathAndSubpathFromText` in `System.Nix.StorePath`, which splits a path in the store into the store path and the rest
 
 * Changes:
    * `parseSingleDerivedPath`, `singleDerivedPathToText`, `parseDerivedPath` and `derivedPathToText` use `^` between a derivation and its outputs instead of `!`.
