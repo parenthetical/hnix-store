@@ -21,6 +21,8 @@ module System.Nix.StorePath
   , InvalidNameError(..)
   , mkStorePathName
   , parseNameText
+  , storePathNameMaxLength
+  , sanitizeStorePathName
     -- * Reason why a path is not valid
   , InvalidPathError(..)
   , -- * Rendering out 'StorePath's
@@ -165,7 +167,7 @@ parseNameText n
     = Left EmptyName
   | Data.Text.head n == '.'
     = Left LeadingDot
-  | nLength > 211
+  | nLength > storePathNameMaxLength
     = Left $ NameTooLong nLength
   | not $ Data.Text.null invalidCharacters
     = Left $ InvalidCharacters invalidCharacters
@@ -174,6 +176,7 @@ parseNameText n
   invalidCharacters = Data.Text.filter (not . validStorePathNameChar) n
   nLength = Data.Text.length n
 
+-- | Whether a store path name or output name can contain this character
 validStorePathNameChar :: Char -> Bool
 validStorePathNameChar c =
   any ($ c)
@@ -182,6 +185,33 @@ validStorePathNameChar c =
     , Data.Char.isDigit
     , (`elem` ("+-._?=" :: String))
     ]
+
+storePathNameMaxLength :: Int
+storePathNameMaxLength = 211
+
+-- | Make a valid store path name from any text: replace each run of
+-- invalid characters with @-@, cut off the start if the text is longer
+-- than the given maximum length, and drop leading dots. Returns
+-- @unknown@ if nothing is left.
+--
+-- The maximum length is capped at 'storePathNameMaxLength'. Pass a
+-- smaller one for the name of a derivation, because Nix appends @.drv@
+-- and the names of outputs other than @out@ to it.
+sanitizeStorePathName :: Int -> Text -> StorePathName
+sanitizeStorePathName maxLength text =
+  StorePathName
+  $ if Data.Text.null name
+    then Data.Text.take lengthCap "unknown"
+    else name
+ where
+  lengthCap = max 1 (min storePathNameMaxLength maxLength)
+  name =
+    Data.Text.dropWhile (== '.')
+    . Data.Text.takeEnd lengthCap
+    . Data.Text.concat
+    . fmap (\run -> if Data.Text.all validStorePathNameChar run then run else "-")
+    . Data.Text.groupBy (\a b -> validStorePathNameChar a == validStorePathNameChar b)
+    $ text
 
 -- | Copied from @RawFilePath@ in the @unix@ package, duplicated here
 -- to avoid the dependency.

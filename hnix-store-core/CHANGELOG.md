@@ -1,5 +1,9 @@
 # [next](https://github.com/haskell-nix/hnix-store/compare/core-0.9.0.0...master) 2026-MM-DD
 
+* Additions:
+   * `storePathNameMaxLength` and `sanitizeStorePathName` in `System.Nix.StorePath`.
+     `sanitizeStorePathName` makes a valid name from any text, with a maximum length.
+
 * Changes:
    * `parseSingleDerivedPath`, `singleDerivedPathToText`, `parseDerivedPath` and `derivedPathToText` use `^` between a derivation and its outputs instead of `!`.
      The new `parseDerivedPathLegacy` and `derivedPathToTextLegacy` use `!`, for the daemon protocol.
