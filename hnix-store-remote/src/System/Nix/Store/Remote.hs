@@ -8,6 +8,10 @@ module System.Nix.Store.Remote
   , module System.Nix.Store.Remote.Types
   -- * Compat
   , MonadStore
+  -- * Daemon connections
+  , storeSocketPathFromEnvironment
+  , parseStoreConnection
+  , storeConnectionFromEnvironment
   -- * Runners
   , runStore
   , runStoreConnection
@@ -36,7 +40,11 @@ import System.Nix.Store.Remote.Server (WorkerHelper, runProxyDaemon)
 import System.Nix.Store.Remote.Types
 
 import Control.Monad.Catch qualified
+import Data.Text (Text)
+import Data.Text qualified
 import Network.Socket qualified
+import System.Environment qualified
+import System.FilePath qualified
 -- see TODO bellow
 --import System.Directory qualified
 
@@ -47,6 +55,55 @@ import System.Nix.StorePath qualified
 -- * Compat
 
 type MonadStore = RemoteStoreT IO
+
+-- * Daemon connections
+
+-- | The path of the daemon's socket: @NIX_DAEMON_SOCKET_PATH@ if it's set,
+-- otherwise @daemon-socket/socket@ in @NIX_STATE_DIR@ if that's set, and
+-- otherwise the default 'StoreSocketPath'
+storeSocketPathFromEnvironment :: IO StoreSocketPath
+storeSocketPathFromEnvironment = do
+  socketPath <- nonEmptyEnvironmentVariable "NIX_DAEMON_SOCKET_PATH"
+  stateDirectory <- nonEmptyEnvironmentVariable "NIX_STATE_DIR"
+  pure $ case (socketPath, stateDirectory) of
+    (Just path, _) -> StoreSocketPath path
+    (Nothing, Just directory) ->
+      StoreSocketPath
+      $ directory
+        System.FilePath.</> "daemon-socket"
+        System.FilePath.</> "socket"
+    (Nothing, Nothing) -> def
+ where
+  nonEmptyEnvironmentVariable name =
+    (\case
+      Just value | not (null value) -> Just value
+      _ -> Nothing)
+    <$> System.Environment.lookupEnv name
+
+-- | Parse a Nix store URL into a daemon connection. Unlike in Nix, @auto@
+-- and the empty URL always mean the default socket, because this library
+-- can't open a store without a daemon.
+parseStoreConnection
+  :: StoreSocketPath
+  -> Text
+  -> Either String StoreConnection
+parseStoreConnection defaultSocket storeUrl =
+  case Data.Text.breakOn "?" storeUrl of
+    (storeWithoutSettings, _settings)
+      | storeWithoutSettings `elem` ["", "auto", "daemon", "unix://"] ->
+          Right $ StoreConnection_Socket defaultSocket
+      | Just socketPath <- Data.Text.stripPrefix "unix://" storeWithoutSettings ->
+          Right $ StoreConnection_Socket $ StoreSocketPath $ Data.Text.unpack socketPath
+      | otherwise ->
+          Left $ "not a Nix daemon's store: " <> Data.Text.unpack storeUrl
+
+-- | Parse @NIX_REMOTE@ with 'parseStoreConnection', using
+-- 'storeSocketPathFromEnvironment' as the default socket
+storeConnectionFromEnvironment :: IO (Either String StoreConnection)
+storeConnectionFromEnvironment = do
+  defaultSocket <- storeSocketPathFromEnvironment
+  storeUrl <- maybe "" Data.Text.pack <$> System.Environment.lookupEnv "NIX_REMOTE"
+  pure $ parseStoreConnection defaultSocket storeUrl
 
 -- * Runners
 
