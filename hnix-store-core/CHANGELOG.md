@@ -7,6 +7,8 @@
    * `decodeDigestByLength` in `System.Nix.Hash`, which decodes a digest in base 16, Nix's base 32 or base 64, depending on its length
 
 * Changes:
+   * Store path names and output names can start with a dot, as long as their first dash-separated component isn't `.` or `..`.
+     `InvalidNameError`'s `LeadingDot` is renamed to `FirstComponentIsDotOrDotDot`.
    * `parseSingleDerivedPath`, `singleDerivedPathToText`, `parseDerivedPath` and `derivedPathToText` use `^` between a derivation and its outputs instead of `!`.
      The new `parseDerivedPathLegacy` and `derivedPathToTextLegacy` use `!`, for the daemon protocol.
 
