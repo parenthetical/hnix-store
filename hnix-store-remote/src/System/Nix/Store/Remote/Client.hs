@@ -6,6 +6,7 @@ module System.Nix.Store.Remote.Client
   , addSignatures
   , addTempRoot
   , addIndirectRoot
+  , addPermRoot
   , buildPaths
   , buildDerivation
   , collectGarbage
@@ -30,7 +31,8 @@ module System.Nix.Store.Remote.Client
   , module System.Nix.Store.Remote.Client.Core
   ) where
 
-import Control.Monad (void, when)
+import Control.Exception (tryJust)
+import Control.Monad (guard, unless, void, when)
 import Control.Monad.Except (throwError)
 import Data.ByteString (ByteString)
 import Data.HashSet (HashSet)
@@ -63,9 +65,14 @@ import System.Nix.Store.Types (RepairMode(..))
 
 import Control.Monad.IO.Class qualified
 import Data.Attoparsec.Text qualified
+import Data.ByteString qualified
+import Data.ByteString.Char8 qualified
 import Data.Text.IO qualified
+import System.IO.Error qualified
 import System.Nix.Derivation qualified
 import System.Nix.StorePath qualified
+import System.Posix.ByteString (RawFilePath)
+import System.Posix.ByteString qualified
 
 -- | Add `NarSource` to the store
 addToStore
@@ -147,12 +154,79 @@ addTempRoot
   -> m ()
 addTempRoot = void . doReq . AddTempRoot
 
--- | Add indirect garbage collector root.
+-- | Add a symlink into the store as an indirect garbage collector root.
+-- The path of the symlink must be absolute. The store path stays alive as
+-- long as the symlink points to it. 'addPermRoot' also creates the symlink.
 addIndirectRoot
   :: MonadRemoteStore m
-  => StorePath
+  => RawFilePath
   -> m ()
 addIndirectRoot = void . doReq . AddIndirectRoot
+
+-- | Create a symlink to the store path and add it as an indirect garbage
+-- collector root. Returns the symlink's absolute path. Replaces an existing
+-- symlink into the store, but fails if any other file exists at the path,
+-- or if the path is in the store.
+addPermRoot
+  :: MonadRemoteStore m
+  => StorePath
+  -> RawFilePath
+  -> m RawFilePath
+addPermRoot storePath link = do
+  storeDir <- getStoreDir
+  let isInStore = Data.ByteString.isPrefixOf
+        (System.Nix.StorePath.unStoreDir storeDir <> Data.ByteString.Char8.pack "/")
+  gcRoot <- Control.Monad.IO.Class.liftIO $ absolutePath link
+  when (isInStore gcRoot) $
+    throwError $ RemoteStoreError_GCRootInStore gcRoot
+
+  addTempRoot storePath
+
+  existingFile <-
+    Control.Monad.IO.Class.liftIO
+    $ tryJust (guard . System.IO.Error.isDoesNotExistError)
+    $ System.Posix.ByteString.getSymbolicLinkStatus gcRoot
+  case existingFile of
+    Left () -> pure ()
+    Right status -> do
+      linksIntoStore <-
+        if System.Posix.ByteString.isSymbolicLink status
+        then isInStore <$> Control.Monad.IO.Class.liftIO (System.Posix.ByteString.readSymbolicLink gcRoot)
+        else pure False
+      unless linksIntoStore $
+        throwError $ RemoteStoreError_GCRootExists gcRoot
+
+  Control.Monad.IO.Class.liftIO
+    $ replaceSymbolicLink
+        (System.Nix.StorePath.storePathToRawFilePath storeDir storePath)
+        gcRoot
+  addIndirectRoot gcRoot
+  pure gcRoot
+ where
+  absolutePath path = do
+    workingDirectory <- System.Posix.ByteString.getWorkingDirectory
+    pure
+      $ foldMap (Data.ByteString.Char8.cons '/')
+      $ filter (`notElem` fmap Data.ByteString.Char8.pack ["", "."])
+      $ Data.ByteString.Char8.split '/'
+      $ if Data.ByteString.Char8.pack "/" `Data.ByteString.isPrefixOf` path
+        then path
+        else workingDirectory <> Data.ByteString.Char8.cons '/' path
+
+  -- Create the symlink under a temporary name and rename it, so that an
+  -- existing symlink is replaced atomically.
+  replaceSymbolicLink target path = go (0 :: Int)
+   where
+    (directory, fileName) = Data.ByteString.Char8.breakEnd (== '/') path
+    go attempt = do
+      let temporaryLink =
+            directory <> Data.ByteString.Char8.pack ("." <> show attempt <> "_") <> fileName
+      created <-
+        tryJust (guard . System.IO.Error.isAlreadyExistsError)
+        $ System.Posix.ByteString.createSymbolicLink target temporaryLink
+      case created of
+        Left () -> go (attempt + 1)
+        Right () -> System.Posix.ByteString.rename temporaryLink path
 
 -- | Build a derivation available at @StorePath@
 buildDerivation

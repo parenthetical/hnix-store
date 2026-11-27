@@ -408,8 +408,17 @@ makeProtoSpec f flavor = around f $ do
   context "addTempRoot" $
     itRights "simple addition" $ withPath addTempRoot
 
-  context "addIndirectRoot" $
-    itRights "simple addition" $ withPath addIndirectRoot
+  context "addPermRoot" $ do
+    itRights "creates the symlink and adds it as a root" $ withPath $ \path -> do
+      root <- addPermRoot path (Data.ByteString.Char8.pack "permanent-root")
+      rawRoot <- liftIO $ Data.ByteString.Char8.pack <$> System.Directory.makeAbsolute "permanent-root"
+      root `shouldBe` rawRoot
+      roots <- findRoots
+      Data.Map.lookup (GCRoot_Path rawRoot) roots `shouldBe` Just path
+
+    itLefts "refuses to replace a file" $ withPath $ \path -> do
+      liftIO $ writeFile "not-a-link" ""
+      addPermRoot path (Data.ByteString.Char8.pack "not-a-link")
 
   let toDerivedPathSet p = Data.Set.fromList [DerivedPath_Opaque p]
 
@@ -439,7 +448,7 @@ makeProtoSpec f flavor = around f $ do
             if flavor == SpecFlavor_MITM
             then 1 -- nested client closes its connection so temp root gets removed
             else 2
-      addIndirectRoot path
+      _ <- addPermRoot path (Data.ByteString.Char8.pack "indirect-root")
       roots <- findRoots
       roots `shouldSatisfy` ((== expectRoots) . Data.Map.size)
 
