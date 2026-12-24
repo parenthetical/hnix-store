@@ -11,7 +11,6 @@ import Test.Hspec.QuickCheck (prop)
 import Test.QuickCheck (Gen, arbitrary, forAll, suchThat)
 
 import System.Nix.Arbitrary ()
-import System.Nix.Build (BuildResult(..), BuildSuccess(..))
 import System.Nix.Derivation.Traditional qualified
 import System.Nix.Store.Remote.Arbitrary ()
 import System.Nix.Store.Remote.Serializer
@@ -53,18 +52,11 @@ spec = parallel $ do
   describe "Complex" $ do
     prop "DSum HashAlgo Digest" $ roundtripS namedDigest
 
-    prop "BuildResult"
-      $ \sd pv ->
-          let pv' = pv { protoVersion_features = Data.Set.singleton ProtoFeature_RealisationWithPathNotHash }
-          in roundtripS (buildResult sd pv')
-          . (\x -> x { buildResultStatus = case buildResultStatus x of
-                        Right (BuildSuccess st _bo) -> Right (BuildSuccess st mempty)
-                        Left f -> Left f
-                     })
-          . (\x -> x { buildResultCpuUser = Nothing
-                     , buildResultCpuSystem = Nothing
-                     }
-            )
+    describe "BuildResult" $ do
+      prop "with realisation-with-path-not-hash" $ \sd pv ->
+        roundtripS (buildResult sd pv { protoVersion_features = Data.Set.singleton ProtoFeature_RealisationWithPathNotHash })
+      prop "without realisation-with-path-not-hash" $ \sd pv ->
+        roundtripS (buildResult sd pv { protoVersion_features = mempty })
 
     prop "StorePath" $ \sd ->
       roundtripS (storePath sd)

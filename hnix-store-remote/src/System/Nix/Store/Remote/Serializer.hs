@@ -1435,7 +1435,7 @@ buildResult
   :: StoreDir
   -> ProtoVersion
   -> NixSerializer ReplySError BuildResult
-buildResult _storeDir pv = Serializer
+buildResult storeDir pv = Serializer
   { getS = do
       statusWord <- mapGetER $ getS enum
       errorMessage <- mapGetER $ getS maybeText
@@ -1452,10 +1452,13 @@ buildResult _storeDir pv = Serializer
           end <- (\case x | x == t0 -> Nothing; x -> Just x) <$> getS time
           pure $ (tb, nondet, start, end)
 
-      Control.Monad.unless (hasFeature ProtoFeature_RealisationWithPathNotHash pv)
-        $ fail "missing required feature: realisation-with-path-not-hash"
+      buildResultCpuUser <- mapGetER $ getS optionalMicroseconds
+      buildResultCpuSystem <- mapGetER $ getS optionalMicroseconds
+
       parsedBuiltOutputs <-
-        getS (mapS (mapErrorS ReplySError_PrimGet outputName) realisation)
+        if hasFeature ProtoFeature_RealisationWithPathNotHash pv
+        then getS builtOutputsByName
+        else getS builtOutputsByDerivationHash
 
       let buildResultStatus = case (wireToStatus statusWord, errorMessage) of
             (Right successStatus, _) -> Right $ BuildSuccess successStatus parsedBuiltOutputs
@@ -1464,8 +1467,6 @@ buildResult _storeDir pv = Serializer
 
       let buildResultStartTime' = Data.Maybe.fromMaybe t0 buildResultStartTime
           buildResultStopTime' = Data.Maybe.fromMaybe t0 buildResultStopTime
-          buildResultCpuUser = Nothing
-          buildResultCpuSystem = Nothing
 
       pure BuildResult
         { buildResultStatus = buildResultStatus
@@ -1490,9 +1491,50 @@ buildResult _storeDir pv = Serializer
       let builtOutputs = case buildResultStatus of
             Right (BuildSuccess _ bo) -> bo
             Left _ -> mempty
-      putS (mapS (mapErrorS ReplySError_PrimGet outputName) realisation) builtOutputs
+      putS optionalMicroseconds buildResultCpuUser
+      putS optionalMicroseconds buildResultCpuSystem
+      if hasFeature ProtoFeature_RealisationWithPathNotHash pv
+        then putS builtOutputsByName builtOutputs
+        else putS builtOutputsByDerivationHash builtOutputs
   }
   where
+    optionalMicroseconds :: NixSerializer SError (Maybe Word64)
+    optionalMicroseconds = Serializer
+      { getS = getS (int @Word64) >>= \case
+          0 -> pure Nothing
+          _ -> Just <$> getS int
+      , putS = \case
+          Nothing -> putS (int @Word64) 0
+          Just microseconds -> putS (int @Word64) 1 >> putS int microseconds
+      }
+
+    builtOutputsByName :: NixSerializer ReplySError (Map OutputName Realisation)
+    builtOutputsByName =
+      mapErrorS ReplySError_PrimGet $ mapS outputName Serializer
+        { getS = Realisation <$> getS (storePath storeDir) <*> getS (set narSignature)
+        , putS = \Realisation{..} -> do
+            putS (storePath storeDir) realisationOutPath
+            putS (set narSignature) realisationSignatures
+        }
+
+    -- The format without 'ProtoFeature_RealisationWithPathNotHash': each key
+    -- is @sha256:<hash>!<output>@ and each realisation is JSON.
+    builtOutputsByDerivationHash :: NixSerializer ReplySError (Map OutputName Realisation)
+    builtOutputsByDerivationHash = mapS outputOfDerivationHash realisation
+
+    -- 'BuildResult' doesn't have the hash, so we write zeros. Clients only
+    -- use the output name.
+    outputOfDerivationHash :: NixSerializer ReplySError OutputName
+    outputOfDerivationHash = mapErrorS ReplySError_PrimGet Serializer
+      { getS = do
+          key <- getS text
+          either (throwError . SError_Name) pure
+            $ System.Nix.OutputName.mkOutputName
+            $ Data.Text.drop 1 $ Data.Text.dropWhile (/= '!') key
+      , putS = \name ->
+          putS text $ Data.Text.concat [Data.Text.pack "sha256:", Data.Text.replicate 64 (Data.Text.pack "0"), Data.Text.pack "!", System.Nix.OutputName.outputNameToText name]
+      }
+
     t0 :: UTCTime
     t0 = Data.Time.Clock.POSIX.posixSecondsToUTCTime 0
 

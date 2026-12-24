@@ -6,6 +6,7 @@
    * `addPermRoot`, which creates a symlink to a store path and adds it as an indirect garbage collector root, with the errors `RemoteStoreError_GCRootInStore` and `RemoteStoreError_GCRootExists`
 
 * Changes:
+   * `buildResult` reads and writes the CPU times and both formats of the built outputs, and no longer needs the `realisation-with-path-not-hash` feature, which Nix 2.34 doesn't have. `buildDerivation` misread the replies of current daemons.
    * `buildDerivation` reads derivations whose inputs are outputs of dynamic derivations
    * `addIndirectRoot` and `AddIndirectRoot` take the absolute path of the symlink, as a `RawFilePath`, instead of a `StorePath`
 
