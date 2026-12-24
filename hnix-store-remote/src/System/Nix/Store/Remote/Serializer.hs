@@ -1115,6 +1115,11 @@ storeRequest storeDir _pv = Serializer
         buildMode' <- getS buildMode
         pure $ Some (BuildPaths derived buildMode')
 
+      WorkerOp_BuildPathsWithResults -> mapGetE $ do
+        derived <- getS (set $ derivedPath storeDir)
+        buildMode' <- getS buildMode
+        pure $ Some (BuildPathsWithResults derived buildMode')
+
       WorkerOp_BuildDerivation -> mapGetE $ do
         path <- getS $ storePath storeDir
         let name = System.Nix.StorePath.storePathName path
@@ -1203,7 +1208,6 @@ storeRequest storeDir _pv = Serializer
 
       w@WorkerOp_AddBuildLog -> notYet w
       w@WorkerOp_AddMultipleToStore -> notYet w
-      w@WorkerOp_BuildPathsWithResults -> notYet w
       w@WorkerOp_ClearFailedPaths -> notYet w
       w@WorkerOp_ExportPath -> notYet w
       w@WorkerOp_HasSubstitutes -> notYet w
@@ -1270,6 +1274,12 @@ storeRequest storeDir _pv = Serializer
 
       Some (BuildPaths derived buildMode') -> do
         putS workerOp WorkerOp_BuildPaths
+
+        putS (set $ derivedPath storeDir) derived
+        putS buildMode buildMode'
+
+      Some (BuildPathsWithResults derived buildMode') -> do
+        putS workerOp WorkerOp_BuildPathsWithResults
 
         putS (set $ derivedPath storeDir) derived
         putS buildMode buildMode'
